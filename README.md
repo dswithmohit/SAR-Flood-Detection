@@ -1,29 +1,127 @@
-# Synthetic Aperture Radar (SAR) Core Concepts
+# SAR Flood Detection
 
-> **Traditional vs. SAR Remote Sensing:** While traditional optical satellites act like standard cameras completely dependent on solar illumination and clear skies, SAR operates like a high-frequency spaceborne sonar system. It emits its own microwave pulses and measures the returning echoes to map the physical terrain below.
+Random Forest classifier for flood mapping using Sentinel-1 VV backscatter over the 2024 Sylhet (Bangladesh) flood event.
 
----
-
-### Core Mechanics & The "Synthetic" Aperture
-
-* **Active Sensing Capabilities:** Because SAR provides its own electromagnetic energy source in the form of radio waves, it cuts seamlessly through total darkness, heavy cloud cover, torrential rain, and smoke.
-* **The "Synthetic" Antenna:** Capturing high-resolution imagery from space using radio waves traditionally requires a massive physical antenna—one far too large to fit inside a standard rocket fairing. SAR elegantly bypasses this physical constraint by leveraging the rapid forward orbital velocity of the satellite. As the platform passes over a target, it transmits a rapid-fire sequence of radio pulses. Mathematically combining these continuous returning echoes tricks the system into acting as though it possesses a massive, kilometers-long virtual antenna, unlocking incredibly sharp spatial resolution from space.
+**Live demo:** [https://sar-flood-detection-mohit.streamlit.app/](https://sar-flood-detection-mohit.streamlit.app/)
 
 ---
 
-### Key Strategic Advantages
+## Key Results
 
-* **24/7 Persistent Vision:** Day and night cycles have zero impact on sensor collection. Imagery captures the exact same surface features regardless of the time of day.
-* **All-Weather Performance:** Microwave signals pass directly through atmospheric interference, making it the premier data source for mapping real-time disasters during active storms.
-* **Physical Surface Sensitivity:** Radar returns are highly sensitive to microscopic surface roughness variations and changes in dielectric properties (moisture content).
-* **Micro-Level Change Detection:** The strict geometric stability of radar collections allows scenes acquired weeks or months apart to be compared pixel-by-pixel to detect minute physical variations on the ground.
+| Item | Value |
+|------|-------|
+| Dataset size (after preprocessing) | ~5.5 million pixels (comment in training script) |
+| Training subset | 10 % of total (~550 k pixels), stratified |
+| Test subset | 30 % of total |
+| Split method | Random stratified pixel-level split (`train_test_split`, `random_state=42`) |
+| Model | Random Forest (`n_estimators=50`, `max_depth=12`) |
+| Features | Pre-flood VV, Post-flood VV, Difference (post − pre) |
+| Labels | Pseudo-labels: water if post-flood VV < −16 dB |
+| Metrics | Printed via `classification_report` on the test set at training time; values are not persisted in the repository |
 
 ---
 
-### Core Parameters for Machine Learning Models
+## Dataset and Preprocessing
 
-#### 1. Polarization Profiles (`HH`, `VV`, `HV`, `VH`)
-Polarization describes the geometric orientation of the transmitted and received radar wave vectors:
-* **Co-Polarized (`VV` / `HH`):** Highly effective for isolating smooth surfaces, making it the benchmark channel for open-water boundary mapping.
-* **Cross-Polarized (`HV` / `VH`):** Dominated by complex volume scattering, making it ideal for characterizing dense vegetation structures and forest canopies.
-* *Engineered Multi-Band Features:* The cross-to-co-polarized ratio (**`VH / VV`**) is widely used as a primary engineered feature to train robust crop classification and surface
+**Source**
+- Google Earth Engine collection: `COPERNICUS/S1_GRD`
+- Area of interest: Sylhet, Bangladesh (bbox `[91.3, 24.5, 92.2, 25.3]`)
+- Pre-flood window: 2024-05-01 → 2024-05-20
+- Post-flood window: 2024-08-20 → 2024-08-30 (peak of the 2024 flood season)
+- Filters: IW mode, VV polarisation, descending orbit
+- Composite: median, exported at 40 m resolution
+
+**Preprocessing** (`data_pipeline/preprocess.py`)
+- Load pre- and post-flood GeoTIFFs (already in dB from the S1_GRD product).
+- Compute difference image: `post − pre`.
+- Generate binary labels with a fixed threshold: pixels where post-flood VV < −16 dB are labelled water.
+- Flatten valid pixels (remove NaN / Inf) into a feature matrix of shape `(N, 3)`.
+- Speckle filtering is implemented but currently commented out.
+- No additional radiometric calibration or explicit co-registration step is performed beyond what Earth Engine provides for the median composites.
+
+Background on SAR principles and polarisation is available in [docs/sar-background.md](docs/sar-background.md).
+
+---
+
+## Model and Approach
+
+A scikit-learn `RandomForestClassifier` is trained on three features:
+
+1. Pre-flood VV backscatter  
+2. Post-flood VV backscatter  
+3. Difference (post − pre)
+
+Feature importances are computed and printed during training; the relative ranking is not stored as fixed values in the repository.
+
+The model file is saved at `models/sar_flood_rf_model.pkl` and is used by the Streamlit application for inference.
+
+---
+
+## How to Run Locally
+
+```bash
+git clone https://github.com/dswithmohit/SAR-Flood-Detection.git
+cd SAR-Flood-Detection
+pip install -r requirements.txt
+```
+
+**Optional – re-download and preprocess data** (requires Google Earth Engine authentication and a project ID):
+
+```bash
+python data_pipeline/download_s1.py
+python data_pipeline/preprocess.py
+python models/train.py
+```
+
+**Launch the Streamlit demo:**
+
+```bash
+streamlit run app.py
+```
+
+The app can run in demo mode with synthetic data if the model or real arrays are not present.
+
+---
+
+## Repository Structure
+
+```
+SAR-Flood-Detection/
+├── app.py                      # Streamlit inference UI
+├── data_pipeline/
+│   ├── download_s1.py          # GEE download of pre/post Sentinel-1 scenes
+│   └── preprocess.py           # Feature matrix + pseudo-label generation
+├── models/
+│   ├── train.py                # Random Forest training + evaluation printout
+│   └── sar_flood_rf_model.pkl  # Saved model weights
+├── docs/
+│   └── sar-background.md       # SAR concepts and polarisation primer
+├── requirements.txt
+└── README.md
+```
+
+Raw and processed data directories are gitignored.
+
+---
+
+## Limitations
+
+- **Pixel-level random split:** Training and test pixels are drawn randomly from the same pre/post image pair. Neighbouring pixels are highly spatially correlated, so the reported test metrics can be optimistic compared with a true spatial or temporal hold-out.
+- **Pseudo-labels:** Ground truth is generated by a fixed backscatter threshold (−16 dB). This is a common heuristic for open water but is not validated against independent flood maps or optical imagery.
+- **Single event / single AOI:** The model is trained on one flood event over Sylhet. Generalisation to other regions or flood regimes is untested.
+- **Metrics not persisted:** Classification metrics are only printed at training time and are not stored in the repository, so exact precision / recall / F1 figures cannot be recovered from the committed files alone.
+- Speckle filtering and more advanced pre-processing steps are present in the code but currently disabled.
+
+---
+
+## Next Steps
+
+- Persist evaluation metrics and feature-importance values to a results file.
+- Replace the random pixel split with a spatial or scene-based hold-out.
+- Validate pseudo-labels against independent flood extent products.
+- Experiment with additional features (e.g. VH, texture, multi-temporal statistics).
+- Expand the training set to multiple flood events and geographies.
+
+---
+
+*Educational / research project. Not intended for operational flood mapping.*
