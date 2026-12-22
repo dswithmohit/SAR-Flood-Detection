@@ -1,48 +1,56 @@
+"""
+train.py — train the Random Forest flood classifier.
+
+Target: `flood` = water after the event AND not water before (threshold-derived labels).
+Features: pre-event VV (dB), post-event VV (dB), difference.
+Only pixels observed on both dates are used (see preprocess.py).
+
+NOTE: the labels are produced by a threshold rule on a model input, so the model is
+expected to reproduce that rule. See evaluate.py and README for what that means.
+"""
+
 from pathlib import Path
 import numpy as np
 from sklearn.model_selection import train_test_split
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import classification_report, confusion_matrix
+from sklearn.metrics import classification_report
 import joblib
+
+RANDOM_STATE = 42
+
 
 def train_model():
     data_dir = Path("data/processed")
     model_dir = Path("models")
     model_dir.mkdir(parents=True, exist_ok=True)
 
-    print("Loading processed numpy arrays...")
+    print("Loading processed arrays...")
     X = np.load(data_dir / "X_features.npy")
     y = np.load(data_dir / "y_labels.npy")
+    print(f"  {len(y):,} valid pixels, {int(y.sum()):,} flooded ({y.mean()*100:.2f}%)")
 
-    # 1. Split data (using a subset to keep training incredibly fast on your MacBook Air)
-    # We take 10% of the 5.5 million pixels, which is still ~550,000 points—plenty for a great model!
-    print("Splitting dataset into train and test sets...")
+    # Stratified split: 70% held-out test, 30% train (all of it used for training).
     X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.3, train_size=0.1, random_state=42, stratify=y
+        X, y, test_size=0.3, random_state=RANDOM_STATE, stratify=y
     )
-
-    # 2. Initialize and train the Random Forest
-    # n_estimators=50 keeps the tree count low enough to finish in under a minute
-    print(f"Training Random Forest on {X_train.shape[0]:,} pixels...")
-    rf = RandomForestClassifier(n_estimators=50, max_depth=12, random_state=42, n_jobs=-1)
+    # NB: for the held-out spatial evaluation see evaluate.py.
+    print(f"Training Random Forest on {len(y_train):,} pixels...")
+    rf = RandomForestClassifier(
+        n_estimators=50, max_depth=12, random_state=RANDOM_STATE, n_jobs=-1
+    )
     rf.fit(X_train, y_train)
-    print(" Model training complete!")
 
-    # 3. Evaluate the model
-    print("\n--- Model Performance Report ---")
-    predictions = rf.predict(X_test)
-    print(classification_report(y_test, predictions, target_names=["Land", "Water"]))
+    print("\n--- Held-out (random pixel split) report ---")
+    print(classification_report(y_test, rf.predict(X_test), target_names=["Not flooded", "Flooded"]))
 
-    # 4. Feature Importance (Which radar signal mattered most?)
-    print("--- Feature Importances ---")
-    features = ["Pre-Flood (VV)", "Post-Flood (VV)", "Difference"]
-    for name, importance in zip(features, rf.feature_importances_):
-        print(f"{name}: {importance*100:.2f}%")
+    print("--- Feature importances ---")
+    for name, imp in zip(["Pre-Flood (VV)", "Post-Flood (VV)", "Difference"], rf.feature_importances_):
+        print(f"{name}: {imp * 100:.2f}%")
 
-    # 5. Save the trained model weights
-    model_path = model_dir / "sar_flood_rf_model.pkl"
-    joblib.dump(rf, model_path)
-    print(f"\nSaved trained model to: {model_path}")
+    path = model_dir / "sar_flood_rf_model.pkl"
+    joblib.dump(rf, path)
+    print(f"\nSaved trained model to: {path}")
+
 
 if __name__ == "__main__":
     train_model()

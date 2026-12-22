@@ -257,7 +257,7 @@ with st.sidebar:
                 st.error("Arrays must be 2-D and the same shape.")
                 pre_arr = post_arr = None
     else:
-        st.caption("Synthetic 512×512 SAR scene with a simulated flood patch.")
+        st.caption("Synthetic 512×512 scene with a simulated flood patch, for demonstration only (not real Sentinel-1 data).")
         demo_seed = st.slider("Scene seed", 1, 99, 42)
         pre_arr, post_arr = make_demo_arrays(seed=demo_seed)
 
@@ -281,7 +281,8 @@ with st.sidebar:
 
 st.markdown("# SAR Flood Detection")
 st.markdown(
-    "Random Forest classifier trained on **Sentinel-1 VV** backscatter. "
+    "Random Forest classifier on **Sentinel-1 VV** backscatter (pre-event, post-event and their difference), "
+    "trained to reproduce threshold-derived flood labels (newly flooded = water after the event, not before). "
     "Select an AOI tile in the sidebar, then hit **Run Inference**.",
     unsafe_allow_html=False,
 )
@@ -382,7 +383,7 @@ st.markdown("---")
 st.markdown(
     '<div style="text-align:center; color:#484f58; font-size:0.78rem; '
     'font-family:\'Space Mono\',monospace; padding: 8px 0;">'
-    'SAR Flood Detector · Sentinel-1 VV · Random Forest · Assignment Demo'
+    'SAR Flood Detector · Sentinel-1 VV · Random Forest · Demo on synthetic data; see README for evaluation and limitations'
     '</div>',
     unsafe_allow_html=True,
 )

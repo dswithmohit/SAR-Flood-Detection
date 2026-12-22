@@ -1,16 +1,14 @@
-# Data Engines
 earthengine-api
 geopandas
 rasterio
 geemap
 
-# Math & ML
 numpy
 pandas
 scikit-learn
 scipy
+joblib
 
-# UI & Viz
 streamlit
 leafmap
 matplotlib

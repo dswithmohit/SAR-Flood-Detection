@@ -1,313 +1,185 @@
 """
-evaluate.py — Reproducible evaluation for SAR Flood Detection
+evaluate.py — reproducible evaluation for the SAR flood mapping pipeline.
 
-Loads the same features/labels as the training pipeline, evaluates:
-  1. Random stratified pixel split (matches models/train.py)
-  2. Spatial block split (hold out entire tiles)
-  3. Threshold baseline (-16 dB on post-flood VV)
+Reports, on pixels observed on BOTH dates (see preprocess.py):
+  1. RF, random stratified pixel split          (matches train.py)
+  2. RF, spatial block split                    (whole tiles held out)
+  3. Label-rule reproduction                    (post < threshold AND pre >= threshold)
+  4. RF using only the pre-event feature        (no access to the post-event image)
+  5. Majority-class predictor
 
-Saves results/metrics.json and prints a short summary table.
-Uses fixed random_state=42 everywhere.
+IMPORTANT: the labels are themselves a threshold rule on the post/pre images, which are
+model inputs. Rows 1-3 therefore measure how well a model reproduces its own labels, NOT
+accuracy against independent flood reference data. Row 4 shows the model has no skill
+without the post-event image. Row 3 is the label definition, not a competing method.
+
+Everything is seeded (random_state=42). Writes results/metrics.json.
 """
 
 from pathlib import Path
 import json
 import numpy as np
+import rasterio
 from sklearn.model_selection import train_test_split
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import (
-    precision_score,
-    recall_score,
-    f1_score,
-    accuracy_score,
-    confusion_matrix,
-    classification_report,
+    precision_score, recall_score, f1_score, accuracy_score, confusion_matrix,
 )
 
 RANDOM_STATE = 42
 WATER_THRESHOLD_DB = -16.0
+N_BLOCKS = 16            # grid of N_BLOCKS x N_BLOCKS tiles over the full raster
+TEST_FRACTION = 0.25     # fraction of (valid) tiles held out
 RF_PARAMS = dict(n_estimators=50, max_depth=12, random_state=RANDOM_STATE, n_jobs=-1)
 
 
-def load_flattened():
-    """Load the same arrays used by models/train.py."""
-    data_dir = Path("data/processed")
-    X = np.load(data_dir / "X_features.npy")
-    y = np.load(data_dir / "y_labels.npy")
-    return X, y
+def read(path):
+    with rasterio.open(path) as src:
+        return src.read(1)
 
 
-def load_2d_if_available():
-    """
-    Prefer 2D GeoTIFFs so a spatial block split is possible.
-    Returns (pre, post, labels_2d, profile) or (None, None, None, None).
-    """
-    processed = Path("data/processed")
-    raw = Path("data/raw")
-
-    candidates = [
-        (processed / "pre_flood_processed.tif", processed / "post_flood_processed.tif", processed / "flood_label_mask.tif"),
-        (raw / "pre_flood.tif", raw / "post_flood.tif", None),
-    ]
-
-    try:
-        import rasterio
-    except ImportError:
-        return None, None, None, None
-
-    for pre_path, post_path, label_path in candidates:
-        if pre_path.exists() and post_path.exists():
-            with rasterio.open(pre_path) as src:
-                pre = src.read(1).astype(np.float32)
-                profile = src.profile
-            with rasterio.open(post_path) as src:
-                post = src.read(1).astype(np.float32)
-
-            if label_path is not None and label_path.exists():
-                with rasterio.open(label_path) as src:
-                    labels_2d = src.read(1).astype(np.uint8)
-            else:
-                labels_2d = (post < WATER_THRESHOLD_DB).astype(np.uint8)
-
-            return pre, post, labels_2d, profile
-
-    return None, None, None, None
+def load_data():
+    """Load the 2-D rasters written by preprocess.py and rebuild the flat feature table."""
+    p = Path("data/processed")
+    pre = read(p / "pre_flood_processed.tif").astype(np.float32)
+    post = read(p / "post_flood_processed.tif").astype(np.float32)
+    flood = read(p / "flood_label_mask.tif").astype(np.uint8)
+    valid = np.load(p / "valid_mask.npy")
+    X = np.column_stack((pre[valid], post[valid], (post - pre)[valid]))
+    y = flood[valid]
+    return X, y, valid, pre.shape
 
 
-def build_features_from_2d(pre, post, labels_2d):
-    """Mirror preprocess.py feature construction and valid-pixel mask."""
-    difference = post - pre
-    X_pre = pre.flatten()
-    X_post = post.flatten()
-    X_diff = difference.flatten()
-    y = labels_2d.flatten()
-
-    valid_mask = (
-        ~np.isnan(X_pre)
-        & ~np.isnan(X_post)
-        & ~np.isinf(X_pre)
-        & ~np.isinf(X_post)
-    )
-
-    X = np.column_stack((X_pre[valid_mask], X_post[valid_mask], X_diff[valid_mask]))
-    y = y[valid_mask]
-    return X, y, valid_mask, pre.shape
-
-
-def spatial_block_split(shape, valid_mask, test_fraction=0.25, n_blocks=8, seed=RANDOM_STATE):
-    """
-    Divide the scene into an n_blocks x n_blocks grid.
-    Hold out entire blocks (~test_fraction of valid pixels) for testing.
-    Returns boolean train_mask and test_mask over the flattened valid pixels.
-    """
+def block_ids(shape, valid, n_blocks):
+    """Tile id for every valid pixel. Ids are clamped so edge strips join the last tile."""
     h, w = shape
-    rng = np.random.default_rng(seed)
-
-    # Block id for every pixel in the full raster
-    block_h = max(1, h // n_blocks)
-    block_w = max(1, w // n_blocks)
-    row_ids = np.arange(h) // block_h
-    col_ids = np.arange(w) // block_w
-    block_id = (row_ids[:, None] * n_blocks + col_ids[None, :]).ravel()
-
-    # Only consider valid pixels
-    valid_block_ids = block_id[valid_mask]
-    unique_blocks = np.unique(valid_block_ids)
-
-    # Shuffle blocks and pick a subset for test
-    rng.shuffle(unique_blocks)
-    n_test_blocks = max(1, int(round(len(unique_blocks) * test_fraction)))
-    test_blocks = set(unique_blocks[:n_test_blocks].tolist())
-
-    is_test = np.array([b in test_blocks for b in valid_block_ids])
-    train_idx = np.where(~is_test)[0]
-    test_idx = np.where(is_test)[0]
-    return train_idx, test_idx
+    bh, bw = int(np.ceil(h / n_blocks)), int(np.ceil(w / n_blocks))
+    rows = np.minimum(np.arange(h) // bh, n_blocks - 1)
+    cols = np.minimum(np.arange(w) // bw, n_blocks - 1)
+    ids = rows[:, None] * n_blocks + cols[None, :]
+    return ids[valid]
 
 
-def metrics_dict(y_true, y_pred, label="water"):
-    """Precision / recall / F1 for the water class (positive label = 1)."""
+def spatial_block_split(shape, valid, n_blocks=N_BLOCKS, test_fraction=TEST_FRACTION):
+    ids = block_ids(shape, valid, n_blocks)
+    uniq = np.unique(ids)
+    rng = np.random.default_rng(RANDOM_STATE)
+    rng.shuffle(uniq)
+    n_test = max(1, int(round(len(uniq) * test_fraction)))
+    test_blocks = uniq[:n_test]
+    is_test = np.isin(ids, test_blocks)
+    return np.where(~is_test)[0], np.where(is_test)[0], len(uniq), n_test
+
+
+def metrics_dict(y_true, y_pred):
+    cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
     return {
-        "precision_water": float(precision_score(y_true, y_pred, pos_label=1, zero_division=0)),
-        "recall_water": float(recall_score(y_true, y_pred, pos_label=1, zero_division=0)),
-        "f1_water": float(f1_score(y_true, y_pred, pos_label=1, zero_division=0)),
+        "precision_flood": float(precision_score(y_true, y_pred, pos_label=1, zero_division=0)),
+        "recall_flood": float(recall_score(y_true, y_pred, pos_label=1, zero_division=0)),
+        "f1_flood": float(f1_score(y_true, y_pred, pos_label=1, zero_division=0)),
         "accuracy": float(accuracy_score(y_true, y_pred)),
-        "confusion_matrix": confusion_matrix(y_true, y_pred).tolist(),
+        "confusion_matrix_[[TN,FP],[FN,TP]]": cm.tolist(),
+        "n_errors": int(cm[0, 1] + cm[1, 0]),
+        "n_test": int(len(y_true)),
     }
 
 
-def train_and_score(X_train, y_train, X_test, y_test):
-    rf = RandomForestClassifier(**RF_PARAMS)
-    rf.fit(X_train, y_train)
-    pred = rf.predict(X_test)
-    return metrics_dict(y_test, pred), rf
+def fit_predict(X_tr, y_tr, X_te, cols=None):
+    cols = cols if cols is not None else slice(None)
+    rf = RandomForestClassifier(**RF_PARAMS).fit(X_tr[:, cols], y_tr)
+    return rf, rf.predict(X_te[:, cols])
 
 
 def main():
+    X, y, valid, shape = load_data()
+    n_total_raster = int(np.prod(shape))
+    n_valid = int(len(y))
+    n_flood = int(y.sum())
+
     results = {
         "random_state": RANDOM_STATE,
         "rf_params": {k: v for k, v in RF_PARAMS.items() if k != "n_jobs"},
         "water_threshold_db": WATER_THRESHOLD_DB,
-    }
-
-    print("=" * 60)
-    print("SAR Flood Detection — Evaluation")
-    print("=" * 60)
-
-    # ------------------------------------------------------------------
-    # Load data (prefer 2D for spatial split)
-    # ------------------------------------------------------------------
-    pre, post, labels_2d, _ = load_2d_if_available()
-
-    if pre is not None:
-        print("Loaded 2D GeoTIFFs (spatial split possible).")
-        X, y, valid_mask, shape = build_features_from_2d(pre, post, labels_2d)
-        results["source"] = "2d_geotiff"
-        results["image_shape"] = list(shape)
-    else:
-        print("2D GeoTIFFs not found — falling back to flattened .npy files.")
-        print("Spatial block split will be skipped.")
-        X, y = load_flattened()
-        valid_mask = None
-        shape = None
-        results["source"] = "flattened_npy"
-
-    total_pixels = int(len(y))
-    n_water = int(y.sum())
-    n_land = total_pixels - n_water
-    water_pct = 100.0 * n_water / total_pixels if total_pixels else 0.0
-
-    print(f"\nExact pixel counts")
-    print(f"  Total valid pixels : {total_pixels:,}")
-    print(f"  Water pixels       : {n_water:,} ({water_pct:.4f}%)")
-    print(f"  Land pixels        : {n_land:,}")
-
-    results["pixel_counts"] = {
-        "total_valid": total_pixels,
-        "water": n_water,
-        "land": n_land,
-        "water_pct": water_pct,
-    }
-
-    # ------------------------------------------------------------------
-    # 1. Random stratified pixel split (identical settings to train.py)
-    # ------------------------------------------------------------------
-    print("\n--- Random stratified pixel split ---")
-    X_train_r, X_test_r, y_train_r, y_test_r = train_test_split(
-        X, y, test_size=0.3, train_size=0.1, random_state=RANDOM_STATE, stratify=y
-    )
-    print(f"  Train size : {len(y_train_r):,}")
-    print(f"  Test size  : {len(y_test_r):,}")
-
-    metrics_random, rf_random = train_and_score(X_train_r, y_train_r, X_test_r, y_test_r)
-    print(classification_report(y_test_r, rf_random.predict(X_test_r), target_names=["Land", "Water"]))
-
-    results["random_split"] = {
-        "train_size": int(len(y_train_r)),
-        "test_size": int(len(y_test_r)),
-        "train_size_fraction": 0.1,
-        "test_size_fraction": 0.3,
-        "metrics": metrics_random,
-        "feature_importances": {
-            "Pre-Flood (VV)": float(rf_random.feature_importances_[0]),
-            "Post-Flood (VV)": float(rf_random.feature_importances_[1]),
-            "Difference": float(rf_random.feature_importances_[2]),
+        "label_definition": "flood = (post_VV < thr) AND NOT (pre_VV < thr); threshold-derived, not hand-labelled",
+        "raster_shape": list(shape),
+        "pixel_counts": {
+            "raster_total": n_total_raster,
+            "valid_both_dates": n_valid,
+            "valid_fraction": n_valid / n_total_raster,
+            "flooded": n_flood,
+            "flooded_pct_of_valid": 100.0 * n_flood / n_valid,
         },
+        "caveat": "Labels are a deterministic threshold function of two model inputs; "
+                  "scores measure reproduction of the rule, not accuracy against reference data.",
     }
 
-    # ------------------------------------------------------------------
-    # 2. Spatial block split
-    # ------------------------------------------------------------------
-    if shape is not None and valid_mask is not None:
-        print("\n--- Spatial block split ---")
-        train_idx, test_idx = spatial_block_split(
-            shape, valid_mask, test_fraction=0.25, n_blocks=8, seed=RANDOM_STATE
-        )
+    print("=" * 66)
+    print("SAR flood mapping - evaluation")
+    print("=" * 66)
+    print(f"Raster pixels          : {n_total_raster:,}")
+    print(f"Valid on both dates    : {n_valid:,} ({100 * n_valid / n_total_raster:.1f}%)")
+    print(f"Flooded (target)       : {n_flood:,} ({100 * n_flood / n_valid:.2f}% of valid)")
 
-        # Subsample training set for speed (keep ~same absolute size as random train)
-        # while still training only on non-test blocks
-        rng = np.random.default_rng(RANDOM_STATE)
-        max_train = len(y_train_r)
-        if len(train_idx) > max_train:
-            train_idx = rng.choice(train_idx, size=max_train, replace=False)
-
-        X_train_s = X[train_idx]
-        y_train_s = y[train_idx]
-        X_test_s = X[test_idx]
-        y_test_s = y[test_idx]
-
-        print(f"  Train size : {len(y_train_s):,}")
-        print(f"  Test size  : {len(y_test_s):,}")
-
-        metrics_spatial, rf_spatial = train_and_score(
-            X_train_s, y_train_s, X_test_s, y_test_s
-        )
-        print(classification_report(y_test_s, rf_spatial.predict(X_test_s), target_names=["Land", "Water"]))
-
-        results["spatial_split"] = {
-            "train_size": int(len(y_train_s)),
-            "test_size": int(len(y_test_s)),
-            "n_blocks": 8,
-            "test_fraction_target": 0.25,
-            "metrics": metrics_spatial,
-            "feature_importances": {
-                "Pre-Flood (VV)": float(rf_spatial.feature_importances_[0]),
-                "Post-Flood (VV)": float(rf_spatial.feature_importances_[1]),
-                "Difference": float(rf_spatial.feature_importances_[2]),
-            },
-        }
-    else:
-        print("\n--- Spatial block split ---")
-        print("  Skipped (2D arrays not available).")
-        results["spatial_split"] = None
-
-    # ------------------------------------------------------------------
-    # 3. Threshold baseline (-16 dB on post-flood VV = feature index 1)
-    # ------------------------------------------------------------------
-    print("\n--- Threshold baseline (post-flood VV < -16 dB) ---")
-    # Evaluate on the same random-split test set for a direct comparison
-    post_test = X_test_r[:, 1]
-    baseline_pred = (post_test < WATER_THRESHOLD_DB).astype(np.uint8)
-    metrics_baseline = metrics_dict(y_test_r, baseline_pred)
-    print(classification_report(y_test_r, baseline_pred, target_names=["Land", "Water"]))
-
-    results["threshold_baseline"] = {
-        "rule": f"post_flood_VV < {WATER_THRESHOLD_DB}",
-        "evaluated_on": "random_split_test_set",
-        "metrics": metrics_baseline,
+    # 1. random stratified split
+    X_tr, X_te, y_tr, y_te = train_test_split(
+        X, y, test_size=0.3, random_state=RANDOM_STATE, stratify=y
+    )
+    rf_r, pred_r = fit_predict(X_tr, y_tr, X_te)
+    m_random = metrics_dict(y_te, pred_r)
+    results["random_split"] = {
+        "train_size": int(len(y_tr)), "test_size": int(len(y_te)), "metrics": m_random,
+        "feature_importances": dict(zip(["pre_VV", "post_VV", "difference"],
+                                        map(float, rf_r.feature_importances_))),
     }
 
-    # ------------------------------------------------------------------
-    # Save and print summary table
-    # ------------------------------------------------------------------
-    out_dir = Path("results")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / "metrics.json"
-    with open(out_path, "w") as f:
+    # 2. spatial block split
+    tr_idx, te_idx, n_tiles, n_test_tiles = spatial_block_split(shape, valid)
+    rf_s, pred_s = fit_predict(X[tr_idx], y[tr_idx], X[te_idx])
+    m_spatial = metrics_dict(y[te_idx], pred_s)
+    results["spatial_split"] = {
+        "n_blocks_grid": N_BLOCKS, "tiles_with_valid_pixels": int(n_tiles),
+        "test_tiles": int(n_test_tiles),
+        "train_size": int(len(tr_idx)), "test_size": int(len(te_idx)), "metrics": m_spatial,
+        "feature_importances": dict(zip(["pre_VV", "post_VV", "difference"],
+                                        map(float, rf_s.feature_importances_))),
+    }
+
+    # 3. label-rule reproduction on the spatial test set
+    rule_pred = ((X[te_idx, 1] < WATER_THRESHOLD_DB) & (X[te_idx, 0] >= WATER_THRESHOLD_DB)).astype(np.uint8)
+    m_rule = metrics_dict(y[te_idx], rule_pred)
+    results["label_rule_reproduction"] = {"evaluated_on": "spatial_test_set", "metrics": m_rule,
+                                          "note": "this is the label definition, not an independent baseline"}
+
+    # 4. RF with only the pre-event feature (no post-event information)
+    _, pred_pre = fit_predict(X[tr_idx], y[tr_idx], X[te_idx], cols=[0])
+    m_pre = metrics_dict(y[te_idx], pred_pre)
+    results["rf_pre_only_spatial"] = {"metrics": m_pre}
+
+    # 5. majority class
+    m_major = metrics_dict(y[te_idx], np.zeros(len(te_idx), dtype=np.uint8))
+    results["majority_class_spatial"] = {"metrics": m_major}
+
+    out = Path("results")
+    out.mkdir(exist_ok=True)
+    with open(out / "metrics.json", "w") as f:
         json.dump(results, f, indent=2)
-    print(f"\nSaved → {out_path}")
 
-    print("\n" + "=" * 60)
-    print("Summary")
-    print("=" * 60)
-    header = f"{'Method':<28} {'Prec':>7} {'Rec':>7} {'F1':>7} {'Acc':>7}"
-    print(header)
-    print("-" * len(header))
-
-    def row(name, m):
-        print(
-            f"{name:<28} "
-            f"{m['precision_water']:>7.4f} "
-            f"{m['recall_water']:>7.4f} "
-            f"{m['f1_water']:>7.4f} "
-            f"{m['accuracy']:>7.4f}"
-        )
-
-    row("RF — random pixel split", metrics_random)
-    if results["spatial_split"] is not None:
-        row("RF — spatial block split", metrics_spatial)
-    row("Threshold baseline (-16 dB)", metrics_baseline)
-    print()
+    print(f"\nSpatial split: {n_test_tiles} of {n_tiles} tiles held out "
+          f"({len(tr_idx):,} train / {len(te_idx):,} test pixels)")
+    head = f"{'Method':<36}{'Prec':>8}{'Rec':>8}{'F1':>8}{'Errors':>9}"
+    print("\n" + head + "\n" + "-" * len(head))
+    for name, m in [
+        ("RF - random pixel split", m_random),
+        ("RF - spatial block split", m_spatial),
+        ("Label rule (= definition)", m_rule),
+        ("RF - pre-event feature only", m_pre),
+        ("Majority class", m_major),
+    ]:
+        print(f"{name:<36}{m['precision_flood']:>8.4f}{m['recall_flood']:>8.4f}"
+              f"{m['f1_flood']:>8.4f}{m['n_errors']:>9,}")
+    print(f"\nSaved -> {out / 'metrics.json'}")
+    print("Caveat: scores measure reproduction of the threshold labels, not accuracy "
+          "against independent flood reference data.")
 
 
 if __name__ == "__main__":
