@@ -6,19 +6,47 @@ Random Forest classifier for flood mapping using Sentinel-1 VV backscatter over 
 
 ---
 
-## Key Results
+## Results
+
+Exact counts and metrics from `evaluate.py` / `results/metrics.json` (random_state=42):
 
 | Item | Value |
 |------|-------|
-| Dataset size (after preprocessing) | Loaded at evaluation time (see `results/metrics.json`) |
-| Training subset (random split) | 10 % of total, stratified |
-| Test subset (random split) | 30 % of total |
-| Split methods | (1) Random stratified pixel split · (2) Spatial block split |
-| Model | Random Forest (`n_estimators=50`, `max_depth=12`, `random_state=42`) |
-| Features | Pre-flood VV, Post-flood VV, Difference (post − pre) |
-| Labels | Pseudo-labels: water if post-flood VV < −16 dB |
+| Total valid pixels | **5,585,874** |
+| Water pixels | **227,787** (4.08%) |
+| Land pixels | **5,358,087** |
+| Random-split train size | 558,587 (10%) |
+| Random-split test size | 1,675,763 (30%) |
 
-Detailed precision / recall / F1 / accuracy and confusion matrices are produced by `evaluate.py` and written to `results/metrics.json`. Run the evaluation script after the data has been preprocessed to populate the numbers.
+### Random stratified pixel split (RF)
+
+| Metric (water class) | Value |
+|----------------------|-------|
+| Precision | 0.999985 |
+| Recall | 0.999985 |
+| F1 | 0.999985 |
+| Overall accuracy | 0.999999 |
+| Confusion matrix | [[1607426, 1], [1, 68335]] |
+
+### Threshold baseline (post-flood VV < −16 dB, same test set)
+
+| Metric (water class) | Value |
+|----------------------|-------|
+| Precision | 1.0 |
+| Recall | 1.0 |
+| F1 | 1.0 |
+| Overall accuracy | 1.0 |
+| Confusion matrix | [[1607427, 0], [0, 68336]] |
+
+### Feature importances (random-split RF)
+
+| Feature | Importance |
+|---------|------------|
+| Post-Flood (VV) | 63.49% |
+| Difference | 33.95% |
+| Pre-Flood (VV) | 2.56% |
+
+**Interpretation:** Labels are defined by the rule `post_flood_VV < −16 dB`. The threshold baseline therefore scores perfectly by construction. The Random Forest largely recovers the same rule (dominant importance on post-flood VV), so the near-perfect RF metrics do **not** demonstrate independent predictive skill beyond the label rule. A spatial block split was not run in this evaluation because 2D GeoTIFFs were not available alongside the flattened arrays.
 
 ---
 
@@ -28,33 +56,25 @@ Detailed precision / recall / F1 / accuracy and confusion matrices are produced 
 - Google Earth Engine collection: `COPERNICUS/S1_GRD`
 - Area of interest: Sylhet, Bangladesh (bbox `[91.3, 24.5, 92.2, 25.3]`)
 - Pre-flood window: 2024-05-01 → 2024-05-20
-- Post-flood window: 2024-08-20 → 2024-08-30 (peak of the 2024 flood season)
+- Post-flood window: 2024-08-20 → 2024-08-30
 - Filters: IW mode, VV polarisation, descending orbit
 - Composite: median, exported at 40 m resolution
 
 **Preprocessing** (`data_pipeline/preprocess.py`)
-- Load pre- and post-flood GeoTIFFs (already in dB from the S1_GRD product).
-- Compute difference image: `post − pre`.
-- Generate binary labels with a fixed threshold: pixels where post-flood VV < −16 dB are labelled water.
-- Flatten valid pixels (remove NaN / Inf) into a feature matrix of shape `(N, 3)`.
-- Speckle filtering is implemented but currently commented out.
-- No additional radiometric calibration or explicit co-registration step is performed beyond what Earth Engine provides for the median composites.
+- Load pre- and post-flood GeoTIFFs (dB from S1_GRD).
+- Features: pre-flood VV, post-flood VV, difference (post − pre).
+- Labels: water if post-flood VV < −16 dB (pseudo-labels).
+- Invalid pixels (NaN / Inf) removed → 5,585,874 valid pixels.
+- Speckle filtering is implemented but commented out.
+- No extra radiometric calibration or explicit co-registration beyond Earth Engine median composites.
 
-Background on SAR principles and polarisation is available in [docs/sar-background.md](docs/sar-background.md).
+Background on SAR principles: [docs/sar-background.md](docs/sar-background.md).
 
 ---
 
 ## Model and Approach
 
-A scikit-learn `RandomForestClassifier` is trained on three features:
-
-1. Pre-flood VV backscatter  
-2. Post-flood VV backscatter  
-3. Difference (post − pre)
-
-Feature importances are computed during training and evaluation.
-
-The model file is saved at `models/sar_flood_rf_model.pkl` and is used by the Streamlit application for inference.
+`RandomForestClassifier(n_estimators=50, max_depth=12, random_state=42)` on the three features above. Model artefact: `models/sar_flood_rf_model.pkl`.
 
 ---
 
@@ -64,15 +84,7 @@ The model file is saved at `models/sar_flood_rf_model.pkl` and is used by the St
 python evaluate.py
 ```
 
-The script:
-
-1. Loads the same features and labels as the training pipeline.
-2. Reports exact pixel counts and class balance.
-3. Evaluates two splits with identical Random Forest settings:
-   - **Random stratified pixel split** (matches `models/train.py`)
-   - **Spatial block split** (scene divided into an 8×8 grid; entire tiles held out so test pixels are not adjacent to training pixels)
-4. Scores a plain threshold baseline (−16 dB on post-flood VV) on the same random-split test set.
-5. Writes precision, recall, F1 (water class), overall accuracy, confusion matrices, and feature importances to `results/metrics.json`.
+Produces `results/metrics.json` with pixel counts, random-split RF metrics, threshold baseline, and (when 2D GeoTIFFs are present) a spatial block split.
 
 ---
 
@@ -84,22 +96,15 @@ cd SAR-Flood-Detection
 pip install -r requirements.txt
 ```
 
-**Optional – re-download and preprocess data** (requires Google Earth Engine authentication and a project ID):
-
 ```bash
+# Optional: download + preprocess (needs GEE auth)
 python data_pipeline/download_s1.py
 python data_pipeline/preprocess.py
 python models/train.py
 python evaluate.py
-```
 
-**Launch the Streamlit demo:**
-
-```bash
 streamlit run app.py
 ```
-
-The app can run in demo mode with synthetic data if the model or real arrays are not present.
 
 ---
 
@@ -107,42 +112,39 @@ The app can run in demo mode with synthetic data if the model or real arrays are
 
 ```
 SAR-Flood-Detection/
-├── app.py                      # Streamlit inference UI
-├── evaluate.py                 # Random + spatial evaluation, writes results/metrics.json
+├── app.py
+├── evaluate.py
 ├── data_pipeline/
-│   ├── download_s1.py          # GEE download of pre/post Sentinel-1 scenes
-│   └── preprocess.py           # Feature matrix + pseudo-label generation
+│   ├── download_s1.py
+│   └── preprocess.py
 ├── models/
-│   ├── train.py                # Random Forest training
-│   └── sar_flood_rf_model.pkl  # Saved model weights
+│   ├── train.py
+│   └── sar_flood_rf_model.pkl
 ├── results/
-│   └── metrics.json            # Produced by evaluate.py
+│   └── metrics.json
 ├── docs/
-│   └── sar-background.md       # SAR concepts and polarisation primer
+│   └── sar-background.md
 ├── requirements.txt
 └── README.md
 ```
-
-Raw and processed data directories are gitignored.
 
 ---
 
 ## Limitations
 
-- **Pixel-level random split:** Training and test pixels are drawn randomly from the same pre/post image pair. Neighbouring pixels are highly spatially correlated, so metrics from this split can be optimistic.
-- **Spatial block split:** Provided in `evaluate.py` to give a more honest estimate. Even this remains a single-scene evaluation.
-- **Pseudo-labels:** Ground truth is generated by a fixed backscatter threshold (−16 dB). This is a common heuristic for open water but is not validated against independent flood maps or optical imagery. The threshold baseline in `evaluate.py` quantifies how much of the signal is simply the label rule itself.
-- **Single event / single AOI:** The model is trained on one flood event over Sylhet. Generalisation to other regions or flood regimes is untested.
-- Speckle filtering and more advanced pre-processing steps are present in the code but currently disabled.
+- **Labels = threshold rule:** Water labels are created with `post_flood < −16 dB`. Any model evaluated against those labels is partly scored on its ability to reproduce the rule. The threshold baseline scores 1.0 by construction; RF scores ≈ 1.0 for the same reason.
+- **Random pixel split:** Train and test pixels come from the same scene and are spatially correlated. Metrics are optimistic relative to a true spatial or multi-scene hold-out.
+- **Spatial split not yet reported:** Requires 2D GeoTIFFs at evaluation time; not available in the run that produced the current `metrics.json`.
+- **Single event / single AOI:** One flood window over Sylhet only.
+- Speckle filter is present but disabled.
 
 ---
 
 ## Next Steps
 
-- Run `evaluate.py` after preprocessing and commit `results/metrics.json` so the numbers are reproducible.
-- Validate pseudo-labels against independent flood extent products.
-- Experiment with additional features (e.g. VH, texture, multi-temporal statistics).
-- Expand the training set to multiple flood events and geographies.
+- Re-run evaluation with 2D GeoTIFFs present to obtain a spatial block split.
+- Validate labels against independent flood extent products (not the threshold itself).
+- Add VH or multi-temporal features and test on additional events.
 
 ---
 

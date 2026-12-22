@@ -1,0 +1,40 @@
+{
+  "random_state": 42,
+  "pixel_counts": {
+    "total_valid": 5585874,
+    "water": 227787,
+    "land": 5358087,
+    "water_pct": 4.077911531839064
+  },
+  "random_split": {
+    "train_size": 558587,
+    "test_size": 1675763,
+    "train_size_fraction": 0.1,
+    "test_size_fraction": 0.3,
+    "metrics": {
+      "precision_water": 0.9999853664247249,
+      "recall_water": 0.9999853664247249,
+      "f1_water": 0.9999853664247249,
+      "accuracy": 0.9999988065138089,
+      "confusion_matrix": [[1607426, 1], [1, 68335]]
+    },
+    "feature_importances": {
+      "Pre-Flood (VV)": 0.025609057299957723,
+      "Post-Flood (VV)": 0.6349170695725221,
+      "Difference": 0.33947387312752014
+    }
+  },
+  "threshold_baseline": {
+    "rule": "post_flood_VV < -16.0",
+    "evaluated_on": "random_split_test_set",
+    "metrics": {
+      "precision_water": 1.0,
+      "recall_water": 1.0,
+      "f1_water": 1.0,
+      "accuracy": 1.0,
+      "confusion_matrix": [[1607427, 0], [0, 68336]]
+    }
+  },
+  "spatial_split": null,
+  "note": "Spatial block split requires 2D GeoTIFFs (not present in the evaluation run that produced these numbers). Labels are defined by the same -16 dB threshold used as the baseline, so near-perfect RF scores mainly reproduce the label rule."
+}
