@@ -1,40 +1,141 @@
 {
   "random_state": 42,
-  "pixel_counts": {
-    "total_valid": 5585874,
-    "water": 227787,
-    "land": 5358087,
-    "water_pct": 4.077911531839064
+  "rf_params": {
+    "n_estimators": 50,
+    "max_depth": 12,
+    "random_state": 42
   },
+  "water_threshold_db": -16.0,
+  "label_definition": "flood = (post_VV < thr) AND NOT (pre_VV < thr); threshold-derived, not hand-labelled",
+  "raster_shape": [
+    2229,
+    2506
+  ],
+  "pixel_counts": {
+    "raster_total": 5585874,
+    "valid_both_dates": 5585874,
+    "valid_fraction": 1.0,
+    "flooded": 1301140,
+    "flooded_pct_of_valid": 23.293400459802708
+  },
+  "caveat": "Labels are a deterministic threshold function of two model inputs; scores measure reproduction of the rule, not accuracy against reference data.",
   "random_split": {
-    "train_size": 558587,
+    "train_size": 3910111,
     "test_size": 1675763,
-    "train_size_fraction": 0.1,
-    "test_size_fraction": 0.3,
     "metrics": {
-      "precision_water": 0.9999853664247249,
-      "recall_water": 0.9999853664247249,
-      "f1_water": 0.9999853664247249,
-      "accuracy": 0.9999988065138089,
-      "confusion_matrix": [[1607426, 1], [1, 68335]]
+      "precision_flood": 1.0,
+      "recall_flood": 1.0,
+      "f1_flood": 1.0,
+      "accuracy": 1.0,
+      "confusion_matrix_[[TN,FP],[FN,TP]]": [
+        [
+          1285421,
+          0
+        ],
+        [
+          0,
+          390342
+        ]
+      ],
+      "n_errors": 0,
+      "n_test": 1675763
     },
     "feature_importances": {
-      "Pre-Flood (VV)": 0.025609057299957723,
-      "Post-Flood (VV)": 0.6349170695725221,
-      "Difference": 0.33947387312752014
+      "pre_VV": 0.0731342430822106,
+      "post_VV": 0.5215628861480236,
+      "difference": 0.40530287076976584
     }
   },
-  "threshold_baseline": {
-    "rule": "post_flood_VV < -16.0",
-    "evaluated_on": "random_split_test_set",
+  "spatial_split": {
+    "n_blocks_grid": 16,
+    "tiles_with_valid_pixels": 256,
+    "test_tiles": 64,
+    "train_size": 4191149,
+    "test_size": 1394725,
     "metrics": {
-      "precision_water": 1.0,
-      "recall_water": 1.0,
-      "f1_water": 1.0,
+      "precision_flood": 1.0,
+      "recall_flood": 1.0,
+      "f1_flood": 1.0,
       "accuracy": 1.0,
-      "confusion_matrix": [[1607427, 0], [0, 68336]]
+      "confusion_matrix_[[TN,FP],[FN,TP]]": [
+        [
+          1075370,
+          0
+        ],
+        [
+          0,
+          319355
+        ]
+      ],
+      "n_errors": 0,
+      "n_test": 1394725
+    },
+    "feature_importances": {
+      "pre_VV": 0.07250967567122693,
+      "post_VV": 0.5436138297000592,
+      "difference": 0.3838764946287138
     }
   },
-  "spatial_split": null,
-  "note": "Spatial block split requires 2D GeoTIFFs (not present in the evaluation run that produced these numbers). Labels are defined by the same -16 dB threshold used as the baseline, so near-perfect RF scores mainly reproduce the label rule."
+  "label_rule_reproduction": {
+    "evaluated_on": "spatial_test_set",
+    "metrics": {
+      "precision_flood": 1.0,
+      "recall_flood": 1.0,
+      "f1_flood": 1.0,
+      "accuracy": 1.0,
+      "confusion_matrix_[[TN,FP],[FN,TP]]": [
+        [
+          1075370,
+          0
+        ],
+        [
+          0,
+          319355
+        ]
+      ],
+      "n_errors": 0,
+      "n_test": 1394725
+    },
+    "note": "this is the label definition, not an independent baseline"
+  },
+  "rf_pre_only_spatial": {
+    "metrics": {
+      "precision_flood": 0.6604285223236451,
+      "recall_flood": 0.054146639319879133,
+      "f1_flood": 0.1000873999386464,
+      "accuracy": 0.7770499560845328,
+      "confusion_matrix_[[TN,FP],[FN,TP]]": [
+        [
+          1066479,
+          8891
+        ],
+        [
+          302063,
+          17292
+        ]
+      ],
+      "n_errors": 310954,
+      "n_test": 1394725
+    }
+  },
+  "majority_class_spatial": {
+    "metrics": {
+      "precision_flood": 0.0,
+      "recall_flood": 0.0,
+      "f1_flood": 0.0,
+      "accuracy": 0.7710265464518095,
+      "confusion_matrix_[[TN,FP],[FN,TP]]": [
+        [
+          1075370,
+          0
+        ],
+        [
+          319355,
+          0
+        ]
+      ],
+      "n_errors": 319355,
+      "n_test": 1394725
+    }
+  }
 }
