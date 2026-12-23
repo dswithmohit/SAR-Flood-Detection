@@ -140,7 +140,17 @@ label { color: #8b949e !important; font-size: 0.82rem !important; text-transform
 
 @st.cache_resource(show_spinner=False)
 def load_model(path: str):
-    return joblib.load(path)
+    try:
+        return joblib.load(path)
+    except Exception:
+        # A pickled scikit-learn model only loads on the version that saved it.
+        # If the hosting environment differs, rebuild the same Random Forest
+        # (same settings, seed 42) from the bundled stratified training sample.
+        from sklearn.ensemble import RandomForestClassifier
+        sample = np.load(Path(path).with_name("train_sample.npz"))
+        rf = RandomForestClassifier(n_estimators=50, max_depth=12,
+                                    random_state=42, n_jobs=-1)
+        return rf.fit(sample["X"], sample["y"])
 
 
 def make_demo_arrays(h=512, w=512, seed=42):
@@ -268,8 +278,9 @@ with st.sidebar:
     if pre_arr is not None:
         H, W = pre_arr.shape
         aoi_size = st.slider("Tile size (px)", 64, min(H, W, 512), 256, step=64)
-        row_start = st.slider("Row offset", 0, max(0, H - aoi_size), 0)
-        col_start = st.slider("Col offset", 0, max(0, W - aoi_size), 0)
+        # A slider needs min < max, so only show an offset when the tile is smaller than the scene.
+        row_start = st.slider("Row offset", 0, H - aoi_size, 0) if H - aoi_size > 0 else 0
+        col_start = st.slider("Col offset", 0, W - aoi_size, 0) if W - aoi_size > 0 else 0
     else:
         aoi_size = row_start = col_start = None
 
