@@ -13,15 +13,15 @@
   ],
   "pixel_counts": {
     "raster_total": 5585874,
-    "valid_both_dates": 5585874,
-    "valid_fraction": 1.0,
-    "flooded": 1301140,
-    "flooded_pct_of_valid": 23.293400459802708
+    "valid_both_dates": 841766,
+    "valid_fraction": 0.1506954865075725,
+    "flooded": 204299,
+    "flooded_pct_of_valid": 24.270284140723195
   },
   "caveat": "Labels are a deterministic threshold function of two model inputs; scores measure reproduction of the rule, not accuracy against reference data.",
   "random_split": {
-    "train_size": 3910111,
-    "test_size": 1675763,
+    "train_size": 589236,
+    "test_size": 252530,
     "metrics": {
       "precision_flood": 1.0,
       "recall_flood": 1.0,
@@ -29,29 +29,29 @@
       "accuracy": 1.0,
       "confusion_matrix_[[TN,FP],[FN,TP]]": [
         [
-          1285421,
+          191240,
           0
         ],
         [
           0,
-          390342
+          61290
         ]
       ],
       "n_errors": 0,
-      "n_test": 1675763
+      "n_test": 252530
     },
     "feature_importances": {
-      "pre_VV": 0.0731342430822106,
-      "post_VV": 0.5215628861480236,
-      "difference": 0.40530287076976584
+      "pre_VV": 0.08048642607551505,
+      "post_VV": 0.6290993091590785,
+      "difference": 0.2904142647654064
     }
   },
   "spatial_split": {
     "n_blocks_grid": 16,
-    "tiles_with_valid_pixels": 256,
-    "test_tiles": 64,
-    "train_size": 4191149,
-    "test_size": 1394725,
+    "tiles_with_valid_pixels": 48,
+    "test_tiles": 12,
+    "train_size": 682937,
+    "test_size": 158829,
     "metrics": {
       "precision_flood": 1.0,
       "recall_flood": 1.0,
@@ -59,21 +59,21 @@
       "accuracy": 1.0,
       "confusion_matrix_[[TN,FP],[FN,TP]]": [
         [
-          1075370,
+          115140,
           0
         ],
         [
           0,
-          319355
+          43689
         ]
       ],
       "n_errors": 0,
-      "n_test": 1394725
+      "n_test": 158829
     },
     "feature_importances": {
-      "pre_VV": 0.07250967567122693,
-      "post_VV": 0.5436138297000592,
-      "difference": 0.3838764946287138
+      "pre_VV": 0.08344345831283735,
+      "post_VV": 0.6148356141493102,
+      "difference": 0.30172092753785246
     }
   },
   "label_rule_reproduction": {
@@ -85,37 +85,37 @@
       "accuracy": 1.0,
       "confusion_matrix_[[TN,FP],[FN,TP]]": [
         [
-          1075370,
+          115140,
           0
         ],
         [
           0,
-          319355
+          43689
         ]
       ],
       "n_errors": 0,
-      "n_test": 1394725
+      "n_test": 158829
     },
     "note": "this is the label definition, not an independent baseline"
   },
   "rf_pre_only_spatial": {
     "metrics": {
-      "precision_flood": 0.6604285223236451,
-      "recall_flood": 0.054146639319879133,
-      "f1_flood": 0.1000873999386464,
-      "accuracy": 0.7770499560845328,
+      "precision_flood": 0.46153846153846156,
+      "recall_flood": 0.00041200302135548995,
+      "f1_flood": 0.000823271130625686,
+      "accuracy": 0.7249116974859755,
       "confusion_matrix_[[TN,FP],[FN,TP]]": [
         [
-          1066479,
-          8891
+          115119,
+          21
         ],
         [
-          302063,
-          17292
+          43671,
+          18
         ]
       ],
-      "n_errors": 310954,
-      "n_test": 1394725
+      "n_errors": 43692,
+      "n_test": 158829
     }
   },
   "majority_class_spatial": {
@@ -123,19 +123,19 @@
       "precision_flood": 0.0,
       "recall_flood": 0.0,
       "f1_flood": 0.0,
-      "accuracy": 0.7710265464518095,
+      "accuracy": 0.7249305857242695,
       "confusion_matrix_[[TN,FP],[FN,TP]]": [
         [
-          1075370,
+          115140,
           0
         ],
         [
-          319355,
+          43689,
           0
         ]
       ],
-      "n_errors": 319355,
-      "n_test": 1394725
+      "n_errors": 43689,
+      "n_test": 158829
     }
   }
 }
